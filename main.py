@@ -4,7 +4,7 @@ import os
 from tools import Logger, LoggerManager, print_handler, Pipeline, Remapper, Limiter, Power, Inverter, Deadzone, StateMachine
 from hw import (
     Value, AnalogSensor, Button, NPX,
-    Pattern, Static, ColorFade, Rainbow, SoundBar, SoundBarMirror, SoundSlider, RunningLight,
+    Pattern, Static, ColorFade, Rainbow, SoundBar, SoundBarMirror, SoundBarZones, SoundSlider, RunningLight, Sparkle, Flash, warm_white, random_hue,
 )
 
 COLORS = [
@@ -67,7 +67,7 @@ def setup():
         Pipeline(mic, name='MicSound')
         .add(Remapper(0.2, 0.9, 0.0, 1.0))
         .add(Limiter(0.0, 1.0))
-        .add(Remapper(0.0, 1.0, poti_inverted.value, 1.0))
+        .add(Remapper(0.0, 1.0, lambda: poti_inverted.value() * 1.5 - 0.5, 1.0))  # floor -50%..100%
         .add(Limiter(0.0, 1.0))
     )
 
@@ -93,6 +93,7 @@ def setup():
         ('static', per_zone(lambda b: Static(color=c1, brightness=b))),
         ('fade', per_zone(lambda b: ColorFade(color1=c1, color2=c2, brightness=b))),
         ('rainbow', per_zone(lambda b: Rainbow(brightness=b, speed=poti_speed.value))),
+        ('soundbar_zones', per_zone(lambda b: SoundBarZones(level=mic_sound.value, brightness=b))),
         ('soundbar', per_zone(lambda b: SoundBar(
             level=mic_sound.value, color1=c1, color2=c2, brightness=b, inverted=True))),
         ('soundbar_mirror', per_zone(lambda b: SoundBarMirror(
@@ -112,6 +113,10 @@ def setup():
         for ds, nd, b, sp in zip((2, 3, 2, 3), (2, 4, 2, 4), zone_brightness, zone_speed)
     ]
     modes.append(('running_light', running))
+    # poti: calm -> lively
+    for name, color in (('snow', warm_white), ('confetti', random_hue)):
+        modes.append((name, per_zone(lambda b: Sparkle(level=poti_inverted.value, color=color, brightness=b))))
+    modes.append(('flash', per_zone(lambda b: Flash(level=poti_inverted.value, brightness=b))))
 
     def enter(patterns):
         def fn():

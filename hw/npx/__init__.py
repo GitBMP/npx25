@@ -12,6 +12,11 @@ from .patterns import (
     ColorFade,
     SoundBar,
     SoundBarMirror,
+    SoundBarZones,
+    Sparkle,
+    Flash,
+    warm_white,
+    random_hue,
     SoundSlider,
     RunningLight,
 )
@@ -26,6 +31,11 @@ __all__ = [
     'ColorFade',
     'SoundBar',
     'SoundBarMirror',
+    'SoundBarZones',
+    'Sparkle',
+    'Flash',
+    'warm_white',
+    'random_hue',
     'SoundSlider',
     'RunningLight',
 ]
