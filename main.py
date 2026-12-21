@@ -1,5 +1,7 @@
 import asyncio
-from tools import LoggerManager, print_handler, Pipeline, Remapper, Limiter, Power, Inverter, StateMachine
+import json
+import os
+from tools import Logger, LoggerManager, print_handler, Pipeline, Remapper, Limiter, Power, Inverter, Deadzone, StateMachine
 from hw import (
     Value, AnalogSensor, Button, NPX,
     Pattern, Static, ColorFade, Rainbow, SoundBar, SoundBarMirror, SoundSlider, RunningLight,
@@ -8,8 +10,30 @@ from hw import (
 COLORS = [
     (1.0, 0.0, 0.0), (1.0, 0.5, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 1.0, 0.5),
     (0.0, 1.0, 1.0), (0.0, 0.5, 1.0), (0.0, 0.0, 1.0), (0.5, 0.0, 1.0), (1.0, 0.0, 1.0),
-    (1.0, 0.0, 0.5), (1.0, 1.0, 1.0), (0.5, 0.5, 0.5), (0.25, 0.25, 0.25), (0.0, 0.0, 0.0),
+    (1.0, 0.0, 0.5), (1.0, 1.0, 1.0), (1.0, 0.625, 0.3125), (1.0, 0.4375, 0.125), (0.0, 0.0, 0.0),
 ]
+
+STATE_FILE = 'state.json'
+logger = Logger('Main')
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        logger.info('No saved state, using defaults')
+        return {}
+
+
+def save_state(state):
+    try:
+        # write to a temp file first, so a power cut keeps the old state
+        with open(STATE_FILE + '.tmp', 'w') as f:
+            json.dump(state, f)
+        os.rename(STATE_FILE + '.tmp', STATE_FILE)
+    except OSError as e:
+        logger.error(f'Saving state failed: {e}')
 
 
 def setup():
@@ -32,7 +56,12 @@ def setup():
     bright = AnalogSensor(pin=4, name='Bright', inverted=True)
     mic = AnalogSensor(pin=1, name='Mic')
 
-    poti_speed = Pipeline(poti, name='PotiSpeed').add(Remapper(0.0, 1.0, 1.0, 50.0))
+    # laps per second: left = backwards, middle = still, right = forward
+    poti_speed = (
+        Pipeline(poti, name='PotiSpeed')
+        .add(Remapper(0.0, 1.0, -1.0, 1.0))
+        .add(Deadzone(0.1))
+    )
     poti_inverted = Pipeline(poti, name='PotiInverted').add(Inverter(1.0, 1.0))
     mic_sound = (
         Pipeline(mic, name='MicSound')
@@ -51,27 +80,36 @@ def setup():
     strip2.add_zone(size=-1)
 
     # Patterns: one instance per zone (strip1 z0, strip1 z1, strip2 z0, strip2 z1)
+    def half():
+        return brightness.value() * 0.5
+
+    zone_brightness = (half, brightness.value, half, brightness.value)
+
     def per_zone(make):
-        return [make() for _ in range(4)]
+        return [make(b) for b in zone_brightness]
 
     modes = [
-        ('black', per_zone(Pattern)),
-        ('static', per_zone(lambda: Static(color=c1, brightness=brightness.value))),
-        ('fade', per_zone(lambda: ColorFade(color1=c1, color2=c2, brightness=brightness.value))),
-        ('rainbow', per_zone(lambda: Rainbow(brightness=brightness.value, speed=5.0))),
-        ('soundbar', per_zone(lambda: SoundBar(
-            level=mic_sound.value, color1=c1, color2=c2, brightness=brightness.value, inverted=True))),
-        ('soundbar_mirror', per_zone(lambda: SoundBarMirror(
-            level=mic_sound.value, color1=c1, color2=c2, brightness=brightness.value, inverted=True))),
-        ('soundslider', per_zone(lambda: SoundSlider(
-            level=mic_sound.value, color1=c1, color2=c2, brightness=brightness.value,
+        ('black', per_zone(lambda b: Pattern())),
+        ('static', per_zone(lambda b: Static(color=c1, brightness=b))),
+        ('fade', per_zone(lambda b: ColorFade(color1=c1, color2=c2, brightness=b))),
+        ('rainbow', per_zone(lambda b: Rainbow(brightness=b, speed=poti_speed.value))),
+        ('soundbar', per_zone(lambda b: SoundBar(
+            level=mic_sound.value, color1=c1, color2=c2, brightness=b, inverted=True))),
+        ('soundbar_mirror', per_zone(lambda b: SoundBarMirror(
+            level=mic_sound.value, color1=c1, color2=c2, brightness=b, inverted=True))),
+        ('soundslider', per_zone(lambda b: SoundSlider(
+            level=mic_sound.value, color1=c1, color2=c2, brightness=b,
             inverted=True, slider_size=3))),
     ]
     # running_light differs per zone (dot_size / num_dots)
+    def quarter_speed():
+        return poti_speed.value() * 0.25
+
+    zone_speed = (poti_speed.value, quarter_speed, poti_speed.value, quarter_speed)
     running = [
         RunningLight(color=c1, background_color=c2, dot_size=ds, num_dots=nd,
-                     brightness=brightness.value, speed=poti_speed.value)
-        for ds, nd in ((2, 2), (3, 4), (2, 2), (3, 4))
+                     brightness=b, speed=sp)
+        for ds, nd, b, sp in zip((2, 3, 2, 3), (2, 4, 2, 4), zone_brightness, zone_speed)
     ]
     modes.append(('running_light', running))
 
@@ -98,16 +136,40 @@ def setup():
         btn.async_start()
         buttons.append(btn)
 
+    # Restore saved state
+    def get_state():
+        return {'brightness': brightness_value.value, 'mode': mode.state(),
+                'color1': color1.value, 'color2': color2.value}
+
+    saved = load_state()
+    try:
+        brightness_value.value = max(0.0, min(float(saved['brightness']), 1.0))
+        for color, key in ((color1, 'color1'), (color2, 'color2')):
+            rgb = tuple(saved[key])  # JSON turns tuples into lists
+            if rgb in COLORS:
+                color.value = rgb
+        mode.transition(saved['mode'])
+    except (KeyError, TypeError, ValueError):
+        if saved:
+            logger.warning('Saved state is incomplete or invalid')
+
     strip1.async_start()
     strip2.async_start()
 
-    return buttons, strip1, strip2, mode
+    return get_state, (buttons, strip1, strip2, mode)
 
 
 async def main():
-    refs = setup()  # keep references alive
+    get_state, refs = setup()  # keep references alive
+    saved = previous = get_state()
     while True:
         await asyncio.sleep(1)
+        state = get_state()
+        # save once the values stopped changing, to spare the flash
+        if state == previous and state != saved:
+            save_state(state)
+            saved = state
+        previous = state
 
 
 if __name__ == '__main__':

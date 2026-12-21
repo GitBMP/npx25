@@ -164,6 +164,24 @@ class Limiter(ValueProcessor):
         return max(min_val, min(max_val, val))
 
 
+class Deadzone(ValueProcessor):
+    """
+    Holds values around 0 at 0 and rescales the rest, so there is no step at the edge.
+    Input: float in range [-1.0, 1.0]
+    Output: float in range [-1.0, 1.0]
+    """
+    def __init__(self, width=0.1):
+        ValueProcessor.__init__(self)
+        self.width = width
+
+    def value(self, val):
+        """Returns 0 inside +-width, else val rescaled"""
+        if abs(val) <= self.width:
+            return 0.0
+        edge = self.width if val > 0 else -self.width
+        return (val - edge) / (1.0 - self.width)
+
+
 class ToInt(ValueProcessor):
     """
     Converts value to integer.

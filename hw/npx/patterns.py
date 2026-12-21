@@ -85,18 +85,24 @@ class Pattern:
 
 
 class Animated(Pattern):
-    """Base class for animated patterns that move over time"""
+    """Base class for animated patterns, speed in laps per second (negative = backwards, 0 = still)"""
     def __init__(self, speed=None):
         super().__init__()
         self.speed = speed if speed is not None else 0.0
         self.vars_to_track.append('speed')
         self._time_offset = 0.0
+        self._last_ticks = None
 
     def prepare(self) -> bool:
         """Prepare animated pattern - updates time offset and always needs rendering"""
         super().prepare()
-        self._time_offset = (time.ticks_ms() / 1000.0) / self._speed if self._speed != 0 else 0.0
-        return True  
+        # Accumulate position, so speed changes don't make it jump
+        now = time.ticks_ms()
+        if self._last_ticks is not None:
+            dt = time.ticks_diff(now, self._last_ticks) / 1000.0
+            self._time_offset = (self._time_offset + dt * self._speed) % 1.0
+        self._last_ticks = now
+        return True
 
     def get_time_offset(self) -> float:
         """Returns cached time offset for current frame"""
@@ -146,7 +152,7 @@ class Rainbow(Animated):
         time_offset = self.get_time_offset()
 
         # Add time offset to position for animation
-        position = (x + time_offset * num_leds) / num_leds
+        position = (x - time_offset * num_leds) / num_leds
         position = position % 1.0  # Wrap around 0-1
 
         # Three intervals

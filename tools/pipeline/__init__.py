@@ -10,6 +10,7 @@ from .processor import (
     ToInt,
     Power,
     Inverter,
+    Deadzone,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     'ToInt',
     'Power',
     'Inverter',
+    'Deadzone',
 ]

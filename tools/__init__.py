@@ -20,6 +20,7 @@ from .pipeline import (
     ToInt,
     Power,
     Inverter,
+    Deadzone,
 )
 
 # WiFi
@@ -51,6 +52,7 @@ __all__ = [
     'ToInt',
     'Power',
     'Inverter',
+    'Deadzone',
     # WiFi
     'WiFiAP',
     'WiFiSTA',
